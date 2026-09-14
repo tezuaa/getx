@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "GetXMedia",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "description": "Download photos and videos from X/Twitter tweets.",
   "permissions": ["downloads", "tabs"],
   "host_permissions": [
     "https://x.com/*",
     "https://twitter.com/*",
+    "https://api.fxtwitter.com/*",
     "https://api.vxtwitter.com/*",
     "https://*.twimg.com/*",
     "https://video.twimg.com/*"

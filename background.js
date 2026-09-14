@@ -1,4 +1,7 @@
-const API_BASE_URL = "https://api.vxtwitter.com/Twitter/status/";
+const MEDIA_API_ENDPOINTS = [
+  "https://api.fxtwitter.com/status/",
+  "https://api.vxtwitter.com/Twitter/status/"
+];
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== "DOWNLOAD_TWEET_MEDIA") {
@@ -58,17 +61,7 @@ async function downloadTweetMedia(
     throw new Error("Invalid tweet id.");
   }
 
-  const endpoint = `${API_BASE_URL}${tweetId}`;
-  const response = await fetch(endpoint, {
-    method: "GET",
-    headers: { Accept: "application/json" }
-  });
-
-  if (!response.ok) {
-    throw new Error(`Media API failed (${response.status}).`);
-  }
-
-  const payload = await response.json();
+  const payload = await fetchTweetPayload(tweetId);
   const mediaItems = extractMediaItems(payload);
 
   if (mediaItems.length === 0) {
@@ -107,6 +100,40 @@ async function downloadTweetMedia(
   }
 
   return { count: downloadIds.length, downloadIds };
+}
+
+async function fetchTweetPayload(tweetId) {
+  const errors = [];
+
+  for (const baseUrl of MEDIA_API_ENDPOINTS) {
+    const endpoint = `${baseUrl}${tweetId}`;
+    try {
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers: { Accept: "application/json" }
+      });
+
+      if (!response.ok) {
+        errors.push(`${new URL(baseUrl).hostname}: ${response.status}`);
+        continue;
+      }
+
+      const payload = await response.json();
+      if (payload && Object.keys(payload).length > 0) {
+        return payload;
+      }
+
+      errors.push(`${new URL(baseUrl).hostname}: empty response`);
+    } catch (error) {
+      errors.push(
+        `${new URL(baseUrl).hostname}: ${
+          error instanceof Error ? error.message : "request failed"
+        }`
+      );
+    }
+  }
+
+  throw new Error(`Media API failed (${errors.join("; ")}).`);
 }
 
 function parseMediaIndex(value) {
@@ -219,6 +246,12 @@ function extractMediaItems(payload) {
   };
 
   const candidateArrays = [
+    payload?.tweet?.media?.all,
+    payload?.tweet?.media?.videos,
+    payload?.tweet?.media?.photos,
+    payload?.media?.all,
+    payload?.media?.videos,
+    payload?.media?.photos,
     payload?.media_extended,
     payload?.media,
     payload?.mediaDetails,

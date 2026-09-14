@@ -1,21 +1,23 @@
 (function initGetXMedia() {
-  const PHOTO_PROCESSED_ATTR = "data-gxm-photo-bound";
-  const VIDEO_PROCESSED_ATTR = "data-gxm-video-bound";
+  const BOUND_ATTR = "data-gxm-bound";
   const BUTTON_CLASS = "gxm-media-download-btn";
   const HOST_CLASS = "gxm-media-host";
-  const PHOTO_SELECTOR = 'article[data-testid="tweet"] a[href*="/status/"][href*="/photo/"]';
-  const VIDEO_SELECTOR = 'article[data-testid="tweet"] video';
+  const IMAGE_SELECTOR = [
+    'img[src*="pbs.twimg.com/media/"]',
+    'img[src*="pbs.twimg.com/ext_tw_video_thumb/"]',
+    'img[src*="pbs.twimg.com/amplify_video_thumb/"]'
+  ].join(",");
+  const VIDEO_SELECTOR = "video";
 
   let hostSeq = 0;
-
   let scanScheduled = false;
 
   const scheduleScan = () => {
     if (scanScheduled) {
       return;
     }
-    scanScheduled = true;
 
+    scanScheduled = true;
     requestAnimationFrame(() => {
       scanScheduled = false;
       bindMediaButtons(document);
@@ -25,88 +27,102 @@
   const observer = new MutationObserver(() => scheduleScan());
   observer.observe(document.documentElement, {
     childList: true,
-    subtree: true
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src", "href"]
   });
 
   bindMediaButtons(document);
 
   function bindMediaButtons(root) {
-    bindPhotoButtons(root);
+    bindImageButtons(root);
     bindVideoButtons(root);
   }
 
-  function bindPhotoButtons(root) {
-    const mediaAnchors = root.querySelectorAll(
-      `${PHOTO_SELECTOR}:not([${PHOTO_PROCESSED_ATTR}="true"])`
-    );
-
-    mediaAnchors.forEach((anchor) => {
-      const mediaInfo = parsePhotoInfo(anchor.getAttribute("href") || "");
-      if (!mediaInfo) {
+  function bindImageButtons(root) {
+    root.querySelectorAll(`${IMAGE_SELECTOR}:not([${BOUND_ATTR}="true"])`).forEach((imageEl) => {
+      const imageUrl = normalizeCandidateUrl(imageEl.currentSrc || imageEl.src || "");
+      const imageKind = getTweetMediaImageKind(imageUrl);
+      if (!imageUrl || !imageKind) {
         return;
       }
 
-      const host = resolveMediaHost(anchor);
+      const article = findTweetContainer(imageEl);
+      if (imageKind === "video" && article?.querySelector(VIDEO_SELECTOR)) {
+        imageEl.setAttribute(BOUND_ATTR, "true");
+        return;
+      }
+
+      const host = resolveMediaHost(imageEl, article);
       if (!host) {
         return;
       }
 
-      anchor.setAttribute(PHOTO_PROCESSED_ATTR, "true");
-      host.classList.add(HOST_CLASS);
-      ensureRelativePosition(host);
+      imageEl.setAttribute(BOUND_ATTR, "true");
+      prepareHost(host);
 
-      const hostId = getOrAssignHostId(host);
-      const buttonKey = `p_${mediaInfo.tweetId}_${mediaInfo.mediaIndex}_${hostId}`;
+      const tweetId = findTweetId(article || host);
+      const mediaType =
+        imageKind === "video" || isLikelyVideoThumbnail(imageEl, article, host) ? "video" : "image";
+      const mediaIndex =
+        mediaType === "video" ? findVideoMediaIndex(article, tweetId) : findImageMediaIndex(article, imageEl);
+      const buttonKey = buildButtonKey(mediaType, tweetId, mediaIndex, host);
       if (host.querySelector(`.${BUTTON_CLASS}[data-key="${buttonKey}"]`)) {
         return;
       }
 
-      const preferredUrl = getPreferredMediaUrl(host, mediaInfo.mediaType);
-      const button = buildButton(mediaInfo, buttonKey, preferredUrl);
+      const button = buildButton(
+        {
+          tweetId,
+          mediaIndex,
+          mediaType
+        },
+        buttonKey,
+        mediaType === "image" ? imageUrl : ""
+      );
+
       wireButtonEvents(button);
       host.appendChild(button);
     });
   }
 
   function bindVideoButtons(root) {
-    const videos = root.querySelectorAll(`${VIDEO_SELECTOR}:not([${VIDEO_PROCESSED_ATTR}="true"])`);
-
-    videos.forEach((videoEl) => {
-      videoEl.setAttribute(VIDEO_PROCESSED_ATTR, "true");
-
-      const article = videoEl.closest('article[data-testid="tweet"]');
-      const tweetId = findTweetId(article);
-      if (!tweetId) {
-        return;
-      }
-
-      const host = resolveVideoHost(videoEl);
+    root.querySelectorAll(`${VIDEO_SELECTOR}:not([${BOUND_ATTR}="true"])`).forEach((videoEl) => {
+      const article = findTweetContainer(videoEl);
+      const host = resolveMediaHost(videoEl, article);
       if (!host) {
         return;
       }
 
-      host.classList.add(HOST_CLASS);
-      ensureRelativePosition(host);
+      videoEl.setAttribute(BOUND_ATTR, "true");
+      prepareHost(host);
 
+      const tweetId = findTweetId(article || host);
       const mediaIndex = findVideoMediaIndex(article, tweetId);
-      const hostId = getOrAssignHostId(host);
-      const indexKey = mediaIndex === null ? "x" : String(mediaIndex);
-      const buttonKey = `v_${tweetId}_${indexKey}_${hostId}`;
+      const buttonKey = buildButtonKey("video", tweetId, mediaIndex, host);
       if (host.querySelector(`.${BUTTON_CLASS}[data-key="${buttonKey}"]`)) {
         return;
       }
 
-      const mediaInfo = {
-        tweetId,
-        mediaIndex,
-        mediaType: "video"
-      };
+      const preferredUrl = getPreferredVideoUrl(videoEl, article || host);
+      const button = buildButton(
+        {
+          tweetId,
+          mediaIndex,
+          mediaType: "video"
+        },
+        buttonKey,
+        preferredUrl
+      );
 
-      const preferredUrl = getPreferredMediaUrl(host, "video");
-      const button = buildButton(mediaInfo, buttonKey, preferredUrl);
       wireButtonEvents(button);
       host.appendChild(button);
     });
+  }
+
+  function prepareHost(host) {
+    host.classList.add(HOST_CLASS);
+    ensureRelativePosition(host);
   }
 
   function buildButton(mediaInfo, buttonKey, preferredUrl) {
@@ -114,7 +130,7 @@
     button.type = "button";
     button.className = BUTTON_CLASS;
     button.dataset.key = buttonKey;
-    button.dataset.tweetId = mediaInfo.tweetId;
+    button.dataset.tweetId = mediaInfo.tweetId || "";
     button.dataset.mediaIndex = mediaInfo.mediaIndex === null ? "" : String(mediaInfo.mediaIndex);
     button.dataset.mediaType = mediaInfo.mediaType;
     button.dataset.defaultLabel = "下載";
@@ -146,109 +162,14 @@
     });
   }
 
-  function getOrAssignHostId(host) {
-    if (host.dataset.gxmHostId) {
-      return host.dataset.gxmHostId;
-    }
-    hostSeq += 1;
-    host.dataset.gxmHostId = String(hostSeq);
-    return host.dataset.gxmHostId;
-  }
-
-  function findTweetId(article) {
-    if (!article) {
-      return "";
-    }
-
-    const anchors = article.querySelectorAll('a[href*="/status/"]');
-    for (const anchor of anchors) {
-      const href = anchor.getAttribute("href") || "";
-      const match = href.match(/\/status\/(\d+)/);
-      if (match?.[1]) {
-        return match[1];
-      }
-    }
-
-    return "";
-  }
-
-  function findVideoMediaIndex(article, tweetId) {
-    if (!article || !tweetId) {
-      return null;
-    }
-
-    const videoAnchors = article.querySelectorAll(`a[href*="/status/${tweetId}/video/"]`);
-    for (const anchor of videoAnchors) {
-      const href = anchor.getAttribute("href") || "";
-      const match = href.match(/\/video\/(\d+)/);
-      const mediaNumber = Number(match?.[1] || "");
-      if (Number.isInteger(mediaNumber) && mediaNumber > 0) {
-        return mediaNumber - 1;
-      }
-    }
-
-    return null;
-  }
-
-  function resolveVideoHost(videoEl) {
-    const player = videoEl.closest('div[data-testid="videoPlayer"]');
-    if (player) {
-      return player;
-    }
-
-    const nearestContainer = videoEl.closest("div");
-    if (nearestContainer) {
-      return nearestContainer;
-    }
-
-    return videoEl.parentElement;
-  }
-
-  function resolveMediaHost(anchor) {
-    const photoHost = anchor.closest('div[data-testid="tweetPhoto"]');
-    if (photoHost) {
-      return photoHost;
-    }
-    return anchor.parentElement;
-  }
-
-  function ensureRelativePosition(element) {
-    if (!element) {
-      return;
-    }
-    const currentPosition = window.getComputedStyle(element).position;
-    if (currentPosition === "static") {
-      element.style.position = "relative";
-    }
-  }
-
-  function parsePhotoInfo(href) {
-    const match = href.match(/\/status\/(\d+)\/photo\/(\d+)/);
-    if (!match) {
-      return null;
-    }
-
-    const tweetId = match[1];
-    const mediaNumber = Number(match[2]);
-    if (!tweetId || !Number.isInteger(mediaNumber) || mediaNumber <= 0) {
-      return null;
-    }
-
-    return {
-      tweetId,
-      mediaIndex: mediaNumber - 1,
-      mediaType: "image"
-    };
-  }
-
   function onDownloadButtonClick(button) {
-    const tweetId = button.dataset.tweetId;
-    const mediaIndexRaw = button.dataset.mediaIndex || "";
-    const mediaIndex = mediaIndexRaw === "" ? null : Number(mediaIndexRaw);
+    const tweetId = button.dataset.tweetId || "";
     const mediaUrl = button.dataset.mediaUrl || "";
     const mediaType = button.dataset.mediaType || "image";
+    const mediaIndexRaw = button.dataset.mediaIndex || "";
+    const mediaIndex = mediaIndexRaw === "" ? null : Number(mediaIndexRaw);
 
-    if (!tweetId || button.dataset.state === "loading") {
+    if ((!tweetId && !mediaUrl) || button.dataset.state === "loading") {
       return;
     }
 
@@ -285,33 +206,118 @@
     );
   }
 
-  function getPreferredMediaUrl(container, mediaType) {
-    if (mediaType === "image") {
-      const imageEl = container.querySelector("img");
-      const imageUrl = normalizeCandidateUrl(imageEl?.currentSrc || imageEl?.src || "");
-      return imageUrl;
+  function findTweetContainer(element) {
+    return (
+      element.closest('article[data-testid="tweet"]') ||
+      element.closest("article") ||
+      element.closest('[data-testid="cellInnerDiv"]') ||
+      element.closest('[role="article"]')
+    );
+  }
+
+  function findTweetId(container) {
+    if (!container) {
+      return "";
     }
 
-    const article = container.closest('article[data-testid="tweet"]');
-    const videoElements = [];
+    const pageMatch = window.location.pathname.match(/\/(?:i\/(?:web\/)?)?status\/(\d+)/);
+    const pageTweetId = pageMatch?.[1] || "";
+    const anchors = container.querySelectorAll(
+      'a[href*="/status/"], a[href*="/i/status/"], a[href*="/i/web/status/"]'
+    );
+    if (
+      pageTweetId &&
+      Array.from(anchors).some((anchor) => {
+        const href = anchor.getAttribute("href") || "";
+        return href.includes(`/status/${pageTweetId}`) || href.includes(`/i/status/${pageTweetId}`);
+      })
+    ) {
+      return pageTweetId;
+    }
 
-    const directVideos = container.querySelectorAll("video");
-    directVideos.forEach((video) => videoElements.push(video));
+    for (const anchor of anchors) {
+      const href = anchor.getAttribute("href") || "";
+      const match = href.match(/\/(?:i\/(?:web\/)?)?status\/(\d+)/);
+      if (match?.[1]) {
+        return match[1];
+      }
+    }
 
-    if (article) {
-      article.querySelectorAll("video").forEach((video) => {
-        if (!videoElements.includes(video)) {
-          videoElements.push(video);
+    return pageTweetId;
+  }
+
+  function findImageMediaIndex(article, imageEl) {
+    if (!article) {
+      return null;
+    }
+
+    const images = Array.from(article.querySelectorAll(IMAGE_SELECTOR)).filter(
+      (item) => getTweetMediaImageKind(item.currentSrc || item.src || "") === "image"
+    );
+    const index = images.indexOf(imageEl);
+    return index >= 0 ? index : null;
+  }
+
+  function findVideoMediaIndex(article, tweetId) {
+    if (!article || !tweetId) {
+      return null;
+    }
+
+    const videoAnchors = article.querySelectorAll(
+      `a[href*="/status/${tweetId}/video/"], a[href*="/i/web/status/${tweetId}/video/"]`
+    );
+    for (const anchor of videoAnchors) {
+      const href = anchor.getAttribute("href") || "";
+      const match = href.match(/\/video\/(\d+)/);
+      const mediaNumber = Number(match?.[1] || "");
+      if (Number.isInteger(mediaNumber) && mediaNumber > 0) {
+        return mediaNumber - 1;
+      }
+    }
+
+    const videos = Array.from(article.querySelectorAll(VIDEO_SELECTOR));
+    return videos.length === 1 ? 0 : null;
+  }
+
+  function resolveMediaHost(mediaEl, article) {
+    const knownHost = mediaEl.closest(
+      '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"], a[href*="/i/web/status/"][href*="/photo/"], a[href*="/i/web/status/"][href*="/video/"]'
+    );
+
+    if (knownHost) {
+      return knownHost.tagName === "A" ? knownHost.parentElement || knownHost : knownHost;
+    }
+
+    let current = mediaEl.parentElement;
+    while (current && current !== article && current !== document.body) {
+      const rect = current.getBoundingClientRect();
+      if (rect.width >= 80 && rect.height >= 80) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+
+    return mediaEl.parentElement;
+  }
+
+  function getPreferredVideoUrl(videoEl, scope) {
+    const videos = [];
+    videos.push(videoEl);
+
+    if (scope) {
+      scope.querySelectorAll("video").forEach((item) => {
+        if (!videos.includes(item)) {
+          videos.push(item);
         }
       });
     }
 
     const candidates = [];
-    videoElements.forEach((videoEl) => {
-      candidates.push(normalizeCandidateUrl(videoEl.currentSrc || ""));
-      candidates.push(normalizeCandidateUrl(videoEl.src || ""));
+    videos.forEach((item) => {
+      candidates.push(normalizeCandidateUrl(item.currentSrc || ""));
+      candidates.push(normalizeCandidateUrl(item.src || ""));
 
-      videoEl.querySelectorAll("source[src]").forEach((sourceEl) => {
+      item.querySelectorAll("source[src]").forEach((sourceEl) => {
         candidates.push(normalizeCandidateUrl(sourceEl.getAttribute("src") || ""));
       });
     });
@@ -331,18 +337,68 @@
       unique.push(candidate);
     });
 
-    if (unique.length === 0) {
-      return "";
+    return (
+      unique.find((url) => /\.mp4($|[?#])/i.test(url)) ||
+      unique.find((url) => !/\.m3u8($|[?#])/i.test(url)) ||
+      ""
+    );
+  }
+
+  function buildButtonKey(mediaType, tweetId, mediaIndex, host) {
+    const id = tweetId || "direct";
+    const index = mediaIndex === null ? "x" : String(mediaIndex);
+    return `${mediaType}_${id}_${index}_${getOrAssignHostId(host)}`;
+  }
+
+  function getOrAssignHostId(host) {
+    if (host.dataset.gxmHostId) {
+      return host.dataset.gxmHostId;
     }
 
-    const preferredMp4 = unique.find((url) => /\.mp4($|[?#])/i.test(url));
-    if (preferredMp4) {
-      return preferredMp4;
+    hostSeq += 1;
+    host.dataset.gxmHostId = String(hostSeq);
+    return host.dataset.gxmHostId;
+  }
+
+  function ensureRelativePosition(element) {
+    const currentPosition = window.getComputedStyle(element).position;
+    if (currentPosition === "static") {
+      element.style.position = "relative";
+    }
+  }
+
+  function isLikelyVideoThumbnail(imageEl, article, host) {
+    const scopes = [host, imageEl.closest("a"), imageEl.parentElement, article].filter(Boolean);
+
+    return scopes.some((scope) => {
+      if (scope.querySelector("video")) {
+        return true;
+      }
+
+      const hasPlaybackButton = Array.from(scope.querySelectorAll("button,[aria-label]")).some((item) => {
+        const label = item.getAttribute("aria-label") || "";
+        return /play|pause|gif|播放|暫停/i.test(label);
+      });
+      if (hasPlaybackButton) {
+        return true;
+      }
+
+      const text = scope.textContent || "";
+      if (/\b\d{1,2}:\d{2}\b|gif|無法播放媒體|cannot play media/i.test(text)) {
+        return true;
+      }
+
+      return Array.from(scope.querySelectorAll('a[href*="/video/"]')).length > 0;
+    });
+  }
+
+  function getTweetMediaImageKind(urlValue) {
+    if (/https?:\/\/pbs\.twimg\.com\/media\//i.test(urlValue)) {
+      return "image";
     }
 
-    const nonM3u8 = unique.find((url) => !/\.m3u8($|[?#])/i.test(url));
-    if (nonM3u8) {
-      return nonM3u8;
+    if (/https?:\/\/pbs\.twimg\.com\/(ext_tw_video_thumb|amplify_video_thumb)\//i.test(urlValue)) {
+      return "video";
     }
 
     return "";
@@ -353,7 +409,7 @@
       return "";
     }
 
-    const trimmed = urlValue.trim();
+    const trimmed = urlValue.trim().replace(/&amp;/g, "&");
     if (!trimmed) {
       return "";
     }
@@ -398,10 +454,9 @@
 
   function resetButtonStateLater(button) {
     window.setTimeout(() => {
-      if (!document.contains(button)) {
-        return;
+      if (document.contains(button)) {
+        setButtonState(button, "idle");
       }
-      setButtonState(button, "idle");
     }, 2200);
   }
 })();

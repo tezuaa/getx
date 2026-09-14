@@ -2,6 +2,8 @@
 
 一個 Chrome Extension（Manifest V3），會在 X/Twitter 的媒體區塊上加入下載按鈕，讓你一鍵下載推文中的圖片與影片。
 
+目前版本：`0.2.2`
+
 ## 功能特色
 
 - 在推文時間軸與推文詳情頁的每個媒體區塊（圖片/影片）注入 `下載` 按鈕
@@ -38,6 +40,7 @@
 - Host 權限：
 - `https://x.com/*`
 - `https://twitter.com/*`
+- `https://api.fxtwitter.com/*`
 - `https://api.vxtwitter.com/*`
 - `https://*.twimg.com/*`
 - `https://video.twimg.com/*`
@@ -76,6 +79,34 @@
 - 影片下載失敗：
 - 先重試一次（影片 URL 可能過期）
 - 改到推文詳情頁再點下載
+
+## 更新紀錄
+
+### 0.2.2
+
+- 修正影片封面被誤判成圖片下載的問題
+- 針對 `pbs.twimg.com/media/` 影片封面加入 DOM 判斷：若同一媒體卡含 Play/Pause 按鈕、影片元素、時間碼或 `/video/` 線索，會改走影片下載流程
+- Tweet ID 偵測優先使用目前頁面的外層 tweet，避免 quoted video card 先抓到內層連結造成行為不穩定
+
+### 0.2.1
+
+- 修正部分影片無法下載的問題
+- 媒體 API fallback 改為優先使用 `api.fxtwitter.com`
+- 保留 `api.vxtwitter.com` 作為備援來源
+- 強化 `media.all` / `media.videos` / `tweet.media.videos` 等回傳格式解析
+
+### 0.2.0
+
+- 更新 X 改版後的媒體偵測邏輯
+- 圖片改為直接掃描 `pbs.twimg.com/media/` 圖片元素，不再依賴 `/photo/N` 連結
+- 影片改為直接掃描頁面中的 `video` 元素與影片縮圖，降低 DOM 改版造成按鈕消失的機率
+- 放寬 tweet id 偵測，支援一般 `/status/` 與 `/i/web/status/` 格式
+
+### 0.1.0
+
+- 初版 Chrome Extension
+- 支援在 X/Twitter 媒體區塊加入下載按鈕
+- 支援圖片與影片下載 fallback
 
 ## 本機開發
 
